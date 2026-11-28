@@ -17,5 +17,6 @@ import '/imports/api/creature/creatureProperties/methods/index';
 import '/imports/api/creature/archive/methods/index';
 import '/imports/api/creature/creatures/methods/index';
 import '/imports/api/engine/action/methods/index';
+import '/imports/server/headless/index';
 import '/imports/api/sharing/sharing';
 import '/imports/server/config/publicationStrategies';

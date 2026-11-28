@@ -301,6 +301,137 @@ check(!!recomputed, 'the third change in a row is recomputed (11 costs 3, 19 spe
 check(!!recomputed && recomputed < 5000, 'the recomputed cost reaches the sheet within 5 seconds',
   recomputed ? `took ${recomputed} ms` : 'never arrived');
 
+// ── scenario 4: headless actions and library search ──────────────────────────
+// actions.runHeadless does what a button on the sheet does without the action dialog: the server
+// applies the action, answers its prompts from the arguments and rolls the dice. A choice that was
+// not answered comes back as a question and writes nothing.
+// libraryNodes.searchHeadless is the insert-from-library search as a method.
+/** Calls a method and returns { result } or { error } instead of throwing */
+async function attempt(method, ...params) {
+  const id = String(++seq);
+  const result = wait(`result${id}`);
+  const updated = wait(`updated${id}`);
+  send({ msg: 'method', method, params, id });
+  const r = await result;
+  await updated;
+  return r.error ? { error: r.error } : { result: r.result };
+}
+const headless = async (args) => {
+  await sleep(600);   // actions.runHeadless allows 10 calls per 5 seconds
+  return attempt('actions.runHeadless', { creatureId, ...args });
+};
+const lines = (log) => (log || []).map((c) => `${c.name || ''}${c.value ? `: ${c.value}` : ''}`);
+
+const strength = await insertNode({
+  type: 'attribute', name: 'Smoke strength', variableName: 'smokeStrength', attributeType: 'ability', baseValue: { calculation: '14' },
+}, inLibrary);
+const athletics = await insertNode({
+  type: 'skill', name: 'Smoke athletics', variableName: 'smokeAthletics', skillType: 'skill', ability: 'smokeStrength', baseProficiency: 1,
+}, inLibrary);
+const hitPoints = await insertNode({
+  type: 'attribute', name: 'Smoke hit points', variableName: 'smokeHp', attributeType: 'healthBar', baseValue: { calculation: '10' },
+}, inLibrary);
+const spellSlot = await insertNode({
+  type: 'attribute', name: 'Smoke level 1 slots', variableName: 'smokeSlotLevel1', attributeType: 'spellSlot',
+  spellSlotLevel: { calculation: '1' }, baseValue: { calculation: '1' }, reset: 'longRest',
+}, inLibrary);
+const choiceScore = await insertNode({
+  type: 'attribute', name: 'Smoke choice', variableName: 'smokeChoice', attributeType: 'utility', ignoreUpperLimit: true,
+}, inLibrary);
+const sword = await insertNode({
+  type: 'action', name: 'Smoke sword', actionType: 'attack', attackRoll: { calculation: '5' }, target: 'singleTarget', searchable: true,
+}, inLibrary);
+await insertNode({ type: 'damage', amount: { calculation: '1d6+2' }, damageType: 'slashing', target: 'target' }, under(sword));
+const pick = await insertNode({ type: 'action', name: 'Smoke pick', actionType: 'action', target: 'self' }, inLibrary);
+const branch = await insertNode({ type: 'branch', branchType: 'choice', name: 'Smoke choose one' }, under(pick));
+const optionA = await insertNode({
+  type: 'adjustment', name: 'Option A', target: 'self', stat: 'smokeChoice', operation: 'set', amount: { calculation: '1' },
+}, under(branch));
+const optionB = await insertNode({
+  type: 'adjustment', name: 'Option B', target: 'self', stat: 'smokeChoice', operation: 'set', amount: { calculation: '2' },
+}, under(branch));
+const spell = await insertNode({ type: 'spell', name: 'Smoke bolt', level: 1, alwaysPrepared: true, target: 'self' }, inLibrary);
+
+await sleep(1100);
+await call('creatureProperties.insertPropertyFromLibraryNode', {
+  nodeIds: [strength, athletics, hitPoints, spellSlot, choiceScore, sword, pick, spell],
+  parentRef: { id: creatureId, collection: 'creatures' },
+});
+const computedHeadless = await eventually(() => copyOf(hitPoints)?.value === 10 && copyOf(spellSlot)?.value === 1
+  && copyOf(sword)?.attackRoll?.value === 5 && copyOf(strength)?.modifier === 2 && typeof copyOf(athletics)?.value === 'number'
+  && copyOf(spell) && !copyOf(spell).inactive, 20000);
+check(!!computedHeadless, 'the headless test properties are on the sheet and computed',
+  JSON.stringify([hitPoints, spellSlot, sword, athletics, spell].map((id) => [copyOf(id)?.name, copyOf(id)?.value, copyOf(id)?.attackRoll?.value, copyOf(id)?.inactive])));
+
+// An attack with advantage: two d20s, rolled by the server, logged on the character
+const attack = await headless({ kind: 'action', propertyId: copyOf(sword)._id, advantage: 1 });
+const attackLines = lines(attack.result?.log);
+const twoDice = attackLines.map((l) => l.match(/1d20 \[ (?:~~)?(\d+)(?:~~)?, (?:~~)?(\d+)(?:~~)? \]/)).find(Boolean);
+const rolled = twoDice ? [Number(twoDice[1]), Number(twoDice[2])] : [];
+check(attack.result?.status === 'done' && rolled.length === 2 && rolled.every((n) => n >= 1 && n <= 20),
+  'an attack with advantage rolls two d20s on the server', JSON.stringify(attack));
+const attackLogged = await eventually(() => logOf(attack.result?.actionId), 15000);
+check(!!attackLogged, 'the attack is written to the character log, where the sheet shows it');
+
+// A choice branch without an answer: a question back, nothing written
+const asked = await headless({ kind: 'action', propertyId: copyOf(pick)._id });
+const options = asked.result?.options || [];
+check(asked.result?.status === 'needs-input' && asked.result.kind === 'choose' && asked.result.index === 0
+  && options.map((o) => o.name).join() === 'Option A,Option B' && options[1]._id === copyOf(optionB)?._id,
+  'an unanswered choice returns its options instead of guessing', JSON.stringify(asked));
+await sleep(1500);
+check(copyOf(choiceScore)?.value === undefined || copyOf(choiceScore)?.value === 0,
+  'an unanswered choice writes nothing', `smokeChoice=${copyOf(choiceScore)?.value}`);
+
+const invalid = await headless({ kind: 'action', propertyId: copyOf(pick)._id, choices: [['AAAAAAAAAAAAAAAAA']] });
+check(invalid.error?.error === 'invalid-choice', 'an answer that is not one of the options is refused', JSON.stringify(invalid));
+
+const chosen = await headless({ kind: 'action', propertyId: copyOf(pick)._id, choices: [[copyOf(optionB)._id]] });
+const choiceApplied = await eventually(() => copyOf(choiceScore)?.value === 2, 15000);
+check(chosen.result?.status === 'done' && !!choiceApplied, 'the chosen option is the one applied',
+  `${JSON.stringify(chosen)} smokeChoice=${copyOf(choiceScore)?.value}`);
+
+// A levelled spell with no slot named uses the lowest slot that is left; then there is none
+const cast = await headless({ kind: 'castSpell', propertyId: copyOf(spell)._id });
+const slotSpent = await eventually(() => copyOf(spellSlot)?.value === 0, 15000);
+check(cast.result?.status === 'done' && lines(cast.result.log).some((l) => l.startsWith('Casting using a level 1 spell slot')) && !!slotSpent,
+  'casting a spell spends the lowest spell slot left', `${JSON.stringify(cast)} slot=${copyOf(spellSlot)?.value}`);
+const noSlot = await headless({ kind: 'castSpell', propertyId: copyOf(spell)._id });
+check(noSlot.error?.error === 'no-spell-slot', 'casting with no slot left is refused', JSON.stringify(noSlot));
+
+// A skill check against a DC: the ability and skill the sheet's button would use. The roll's
+// modifier is the skill's value on the sheet (this character has no proficiency bonus to add).
+const skillCheck = await headless({ kind: 'check', variableName: 'smokeAthletics', dc: 10 });
+const checkLines = lines(skillCheck.result?.log);
+const skillModifier = copyOf(athletics)?.value;
+const signed = skillModifier < 0 ? `\u2212${-skillModifier}` : `+${skillModifier}`;
+check(skillCheck.result?.status === 'done' && checkLines.includes('Smoke strength (Smoke athletics): DC **10**')
+  && checkLines.some((l) => l.startsWith('Roll: 1d20 [') && l.includes(`] ${signed}`)),
+  'a skill check rolls with the skill and its ability against the DC', `modifier=${skillModifier} ${JSON.stringify(checkLines)}`);
+
+// Damage to an attribute, then a long rest that resets the spell slot
+const hurt = await headless({ kind: 'damage', propertyId: copyOf(hitPoints)._id, operation: 'increment', value: 3 });
+const hpDown = await eventually(() => copyOf(hitPoints)?.value === 7, 15000);
+check(hurt.result?.status === 'done' && !!hpDown, 'damage lowers an attribute', `hp=${copyOf(hitPoints)?.value}`);
+const rest = await headless({ kind: 'rest', restType: 'longRest' });
+const slotBack = await eventually(() => copyOf(spellSlot)?.value === 1, 15000);
+check(rest.result?.status === 'done' && !!slotBack, 'a long rest resets the spell slot', `slot=${copyOf(spellSlot)?.value}`);
+
+// Targets: only the creature itself, or creatures on its tabletop
+await sleep(1100);
+const otherId = await call('creatures.insertCreature', { name: 'Smoke target', startingLevel: 0 });
+const offTable = await headless({ kind: 'action', propertyId: copyOf(sword)._id, targetIds: [otherId] });
+check(offTable.error?.error === 'permission-denied', 'a creature that is not on the same tabletop cannot be targeted', JSON.stringify(offTable));
+const atSelf = await headless({ kind: 'action', propertyId: copyOf(sword)._id, targetIds: [creatureId] });
+check(atSelf.result?.status === 'done', 'a creature can target itself', JSON.stringify(atSelf));
+
+// Library search: only nodes that opted in to search, with the library they come from
+await sleep(1100);
+const found = await attempt('libraryNodes.searchHeadless', { searchTerm: 'smoke' });
+check(found.result?.length === 1 && found.result[0]._id === sword && found.result[0].libraryName === 'Smoke test library'
+  && found.result[0].actionType === 'attack',
+  'library search finds searchable nodes by name, with their library', JSON.stringify(found));
+
 ws.close();
 if (failures.length) { console.error(`\n${failures.length} check(s) failed`); process.exit(1); }
 console.log('\nALL CHECKS PASSED');
