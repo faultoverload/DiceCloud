@@ -53,6 +53,8 @@ export const searchLibraryNodesHeadless = new ValidatedMethod({
     } else {
       libraryIds = getUserLibraryIds(userId);
     }
+    // No libraries to search; the filter below refuses an empty list
+    if (!libraryIds.length) return [];
 
     // The same filter as the searchLibraryNodes publication
     const filter: any = {
