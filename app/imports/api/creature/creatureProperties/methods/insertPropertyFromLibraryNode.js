@@ -13,7 +13,6 @@ import {
   getFilter
 } from '/imports/api/parenting/parentingFunctions';
 import { union } from 'lodash';
-import Creatures from '/imports/api/creature/creatures/Creatures';
 
 const insertPropertyFromLibraryNode = new ValidatedMethod({
   name: 'creatureProperties.insertPropertyFromLibraryNode',
@@ -59,21 +58,12 @@ const insertPropertyFromLibraryNode = new ValidatedMethod({
       node = insertPropertyFromNode(nodeId, root, parentId);
     });
 
+    // Tree structure changed by inserts, reorder the tree
+    rebuildNestedSets(CreatureProperties, rootCreature._id);
+
     // get one of the root inserted docs
     const lastInsertedId = node?._id;
-
-    // Tree structure changed by inserts, reorder the tree
-    if (this.isSimulation) {
-      rebuildNestedSets(CreatureProperties, rootCreature._id);
-      return lastInsertedId;
-    }
-    // The inserts start a recompute, which can run before the rebuilt positions reach the
-    // creature cache: a slot then counts its new filler as missing until something else changes.
-    // Recompute once more when the tree is final.
-    return Promise.resolve(rebuildNestedSets(CreatureProperties, rootCreature._id)).then(() => {
-      Creatures.update(rootCreature._id, { $set: { dirty: true } });
-      return lastInsertedId;
-    });
+    return lastInsertedId;
   },
 });
 
