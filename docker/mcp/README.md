@@ -10,6 +10,9 @@ It runs next to the app as a sidecar.
 - Rolls happen on the DiceCloud server and are written to the character's log, so players see
   them on the sheet like any other roll.
 - Serves MCP over HTTP at `/mcp`, behind a bearer token.
+- Keeps a character subscribed for ten minutes after it last used it, as an open sheet in a
+  browser would. DiceCloud recalculates a character only while someone has it open, so
+  without this a change such as filling a slot would not show in the sheet's numbers.
 - Has no database access and stores nothing.
 
 Image: `ghcr.io/faultoverload/dicecloud-mcp`, built by `.github/workflows/mcp-image.yml`. It

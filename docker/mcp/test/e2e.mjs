@@ -285,6 +285,9 @@ async function run(stateFile) {
     return seen;
   };
   check(await dmSees(), 'share_character gives another user access');
+  const dmSearch = await dm.call('libraryNodes.searchHeadless', [{ searchTerm: 'E2E' }]);
+  check(!dmSearch.error && Array.isArray(dmSearch.result) && dmSearch.result.length === 0,
+    'library search for an account with no libraries is empty, not an error', dmSearch);
   await call('share_character', { creatureId: heroId, username: state.dm.username, access: 'owner' });
   const entry = await eventually(async () => (await call('list_characters')).find((c) => c.id === heroId && c.access === 'writer'));
   check(!!entry, 'share_character owner hands the character over and keeps write access');

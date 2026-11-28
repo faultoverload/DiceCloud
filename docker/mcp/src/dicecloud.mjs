@@ -12,6 +12,9 @@ export class DiceCloudError extends Error {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const UNSUB_TIMEOUT_MS = 15000;
+const KEEP_OPEN_MS = 10 * 60 * 1000;
+const SETTLE_MS = 3000;
 
 export class DiceCloud {
   /**
@@ -21,8 +24,16 @@ export class DiceCloud {
    * @param {string} options.password
    * @param {number} [options.loginRetryMs] Wait this long after refused credentials before trying again
    * @param {(url: string) => DDP} [options.createDDP] Makes the connection (tests pass a fake)
+   * @param {number} [options.keepOpenMs] How long a character stays subscribed after its last use
+   * @param {number} [options.settleMs] How long a read waits for a pending recompute
    */
-  constructor({ wsUrl, username, password, loginRetryMs = 60000, createDDP = (url) => new DDP(url) }) {
+  constructor({
+    wsUrl, username, password, loginRetryMs = 60000, createDDP = (url) => new DDP(url),
+    keepOpenMs = KEEP_OPEN_MS, settleMs = SETTLE_MS,
+  }) {
+    this.keepOpenMs = keepOpenMs;
+    this.settleMs = settleMs;
+    this.watched = new Map();
     this.wsUrl = wsUrl;
     this.username = username;
     this.password = password;
@@ -87,7 +98,14 @@ export class DiceCloud {
   async call(method, args, { retries = 2 } = {}) {
     for (let attempt = 0; ; attempt++) {
       const ddp = await this.connection();
-      const reply = await ddp.call(method, args === undefined ? [] : [args]);
+      let reply;
+      try {
+        reply = await ddp.call(method, args === undefined ? [] : [args]);
+      } catch (e) {
+        // The connection dropped or the server never answered. The call may or may not have
+        // run, so it is not repeated.
+        throw new DiceCloudError('unavailable', `no answer from DiceCloud for ${method}: ${e.message}`);
+      }
       if (!reply.error) return reply.result;
       const { error, reason, details } = reply.error;
       const wait = Number(details?.timeToReset);
@@ -126,42 +144,112 @@ export class DiceCloud {
   async snapshot(publication, params, select, lock = publication) {
     return this.withLock(lock, async () => {
       const ddp = await this.connection();
-      const sub = await ddp.sub(publication, params);
+      let sub;
+      try {
+        sub = await ddp.sub(publication, params);
+      } catch (e) {
+        throw new DiceCloudError('unavailable', `no answer from DiceCloud for ${publication}: ${e.message}`);
+      }
       try {
         if (!sub.ok) {
           throw new DiceCloudError(String(sub.error?.error ?? 'subscription-refused'), errorText(sub.error));
         }
         return structuredClone(select(ddp));
       } finally {
-        // Wait for the server to withdraw this subscription's documents before the next one starts
-        if (sub.ok) await ddp.unsub(sub.id).catch(() => {});
+        // Wait for the server to withdraw this subscription's documents before the next one starts.
+        // A closed connection has nothing left to withdraw, and would never answer.
+        if (sub.ok && !ddp.closed) await ddp.unsub(sub.id, UNSUB_TIMEOUT_MS).catch(() => {});
       }
     });
   }
 
-  /** Everything the character sheet subscribes to, for one creature */
+  /**
+   * Keeps a creature's sheet subscription open, as a browser tab with the sheet would, for
+   * keepOpenMs after the last use. DiceCloud recomputes a creature only while someone is
+   * subscribed to it: a change made with nobody watching (an insert into a slot, an edited
+   * calculation) waits, and a subscription closed straight after reading drops the recompute it
+   * set off. Returns the subscription's entry once it is ready.
+   */
+  async watch(creatureId) {
+    const ddp = await this.connection();
+    let entry = this.watched.get(creatureId);
+    if (entry && entry.ddp !== ddp) {
+      // Opened on a connection that has since dropped
+      clearTimeout(entry.timer);
+      this.watched.delete(creatureId);
+      entry = undefined;
+    }
+    if (!entry) {
+      entry = { ddp, ready: this.subscribe(ddp, 'singleCharacter', [creatureId]) };
+      this.watched.set(creatureId, entry);
+      entry.ready.catch(() => this.unwatch(creatureId, entry));
+    }
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => this.unwatch(creatureId, entry), this.keepOpenMs);
+    entry.timer.unref?.();
+    await entry.ready;
+    return entry;
+  }
+
+  async subscribe(ddp, publication, params) {
+    let sub;
+    try {
+      sub = await ddp.sub(publication, params);
+    } catch (e) {
+      throw new DiceCloudError('unavailable', `no answer from DiceCloud for ${publication}: ${e.message}`);
+    }
+    if (!sub.ok) throw new DiceCloudError(String(sub.error?.error ?? 'subscription-refused'), errorText(sub.error));
+    return sub.id;
+  }
+
+  unwatch(creatureId, entry) {
+    if (this.watched.get(creatureId) !== entry) return;
+    clearTimeout(entry.timer);
+    this.watched.delete(creatureId);
+    entry.ready.then((subId) => {
+      if (!entry.ddp.closed) entry.ddp.unsub(subId, UNSUB_TIMEOUT_MS).catch(() => {});
+    }, () => {});
+  }
+
+  /**
+   * Everything the character sheet shows, for one creature. When the server still has a
+   * recompute to do (properties marked dirty), waits up to settleMs for it.
+   */
   async creature(creatureId) {
-    return this.snapshot('singleCharacter', [creatureId], (ddp) => {
+    const entry = await this.watch(creatureId);
+    const { ddp } = entry;
+    const read = () => {
       const creature = ddp.col('creatures').get(creatureId);
-      if (!creature) {
-        throw new DiceCloudError('not-found',
-          `No creature ${creatureId}, or it is not shared with this account`);
-      }
+      if (!creature) return undefined;
       return {
         creature,
         props: [...ddp.col('creatureProperties').values()].filter((p) => p.root?.id === creatureId),
         variables: [...ddp.col('creatureVariables').values()].find((v) => v._creatureId === creatureId) || {},
         logs: [...ddp.col('creatureLogs').values()].filter((log) => log.creatureId === creatureId),
       };
-    }, 'creatures');
+    };
+    let sheet = read();
+    if (!sheet) {
+      this.unwatch(creatureId, entry);
+      throw new DiceCloudError('not-found', `No creature ${creatureId}, or it is not shared with this account`);
+    }
+    const pending = (s) => s.creature.dirty || s.props.some((p) => p.dirty && !p.removed);
+    const deadline = Date.now() + this.settleMs;
+    while (pending(sheet) && Date.now() < deadline && !ddp.closed) {
+      await sleep(200);
+      sheet = read() || sheet;
+    }
+    return structuredClone(sheet);
   }
 
   /** Characters this account owns or that are shared with it */
   async characters() {
     return this.snapshot('characterList', [], (ddp) => ({
       userId: this.userId,
-      creatures: [...ddp.col('creatures').values()].filter((c) => c.type === 'pc'),
-    }), 'creatures');
+      // Characters kept open by watch() share the collection; list only what the list publishes
+      creatures: [...ddp.col('creatures').values()].filter((c) => c.type === 'pc'
+        && (c.owner === this.userId || (c.writers || []).includes(this.userId) || (c.readers || []).includes(this.userId))),
+    }));
   }
 
   /** Library nodes offered for a slot (publication slotFillers) or for a class (classFillers) */
@@ -173,6 +261,8 @@ export class DiceCloud {
   }
 
   close() {
+    for (const entry of this.watched.values()) clearTimeout(entry.timer);
+    this.watched.clear();
     this.ddp?.close();
     this.ddp = null;
   }
