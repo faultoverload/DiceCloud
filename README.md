@@ -15,8 +15,9 @@ the containers.
 | `dicecloud-db` | `mongo:7` | The database |
 | `dicecloud` | `ghcr.io/faultoverload/dicecloud` | The app, on port 3000 |
 | `dicecloud-library-sync` | `ghcr.io/faultoverload/dicecloud-library-sync` | Copies the community libraries from dicecloud.com and keeps them up to date |
+| `dicecloud-mcp` | `ghcr.io/faultoverload/dicecloud-mcp` | Optional. Lets an AI assistant read, build and roll for characters over MCP |
 
-Both DiceCloud images are built for `linux/amd64` only.
+All three images are built for `linux/amd64` only.
 
 ## Quick start
 
@@ -82,6 +83,21 @@ services:
     volumes:
       - ./library-sync.yml:/config/config.yml:ro
 
+  # Optional, see "MCP server" below
+  dicecloud-mcp:
+    image: ghcr.io/faultoverload/dicecloud-mcp:latest
+    restart: unless-stopped
+    depends_on:
+      dicecloud:
+        condition: service_healthy
+    environment:
+      DICECLOUD_URL: http://dicecloud:3000
+      DICECLOUD_USERNAME: ${MCP_DICECLOUD_USERNAME:-hermes}
+      DICECLOUD_PASSWORD: ${MCP_DICECLOUD_PASSWORD:?set MCP_DICECLOUD_PASSWORD in .env}
+      MCP_TOKEN: ${MCP_TOKEN:?set MCP_TOKEN in .env}
+    ports:
+      - "8080:8080"
+
 volumes:
   user-images:
   archived-characters:
@@ -93,6 +109,11 @@ digits only, because it becomes part of a URL (`openssl rand -hex 24` makes one)
 ```bash
 MONGO_PASSWORD=change-me-to-a-long-random-string
 ROOT_URL=http://localhost:3000
+
+# Only for dicecloud-mcp
+MCP_DICECLOUD_USERNAME=hermes
+MCP_DICECLOUD_PASSWORD=the-password-you-give-that-account
+MCP_TOKEN=another-long-random-string
 ```
 
 `ROOT_URL` is the address people will type to reach the app.
@@ -134,6 +155,10 @@ app (`/community-libraries`) and subscribe to what you want.
 
 To run without the community libraries, leave out the `dicecloud-library-sync` service and
 skip step 4.
+
+To run without the MCP server, leave out the `dicecloud-mcp` service and its three lines in
+`.env`. To run with it, register its account in the app after step 6 (it cannot log in before
+the account exists, and reports that in its log until then); see the next sections.
 
 ## Settings
 
@@ -177,6 +202,26 @@ docker compose run --rm dicecloud-library-sync --once --dry-run    # show what w
 
 What it copies, how updates work, and what it deliberately leaves alone are described in
 [docker/library-sync/README.md](docker/library-sync/README.md).
+
+## MCP server
+
+The `dicecloud-mcp` container lets an AI assistant (Hermes, Claude, anything that speaks the
+[Model Context Protocol](https://modelcontextprotocol.io)) use the app: look up a character's
+stats, create a character and fill its slots from the libraries, edit it, and use its actions,
+spells, checks and rests. Rolls happen on the DiceCloud server and appear in the character's
+log like any other roll.
+
+1. Register an account for it in the app, for example `hermes`, and subscribe it to the
+   libraries it should build from.
+2. Put that account's password and a token (`openssl rand -hex 24`) in `.env`, as in the quick
+   start, and start the service.
+3. Share characters with that account from the app's Share dialog: writer to let the assistant
+   change and roll, reader for lookups only.
+4. Point the MCP client at `http://<server>:8080/mcp` with the header
+   `Authorization: Bearer <MCP_TOKEN>`.
+
+`MCP_READ_ONLY=true` offers only the tools that read. The tools, settings, security notes and
+the two server methods it relies on are in [docker/mcp/README.md](docker/mcp/README.md).
 
 ## Day to day
 
@@ -242,6 +287,7 @@ only if the tests pass.
 | --- | --- | --- |
 | `ghcr.io/faultoverload/dicecloud` | `.github/workflows/docker-image.yml` | [Smoke test](docker/smoke-test/README.md) against the built image |
 | `ghcr.io/faultoverload/dicecloud-library-sync` | `.github/workflows/library-sync-image.yml` | Unit tests, then an end-to-end test against the built image |
+| `ghcr.io/faultoverload/dicecloud-mcp` | `.github/workflows/mcp-image.yml` | Unit tests, then an end-to-end test against the built image and DiceCloud built from the same commit |
 
 | Tag | When |
 | --- | --- |
@@ -259,6 +305,9 @@ docker/smoke-test/run.sh dicecloud:local
 
 docker build -t dicecloud-library-sync:local docker/library-sync
 (cd docker/library-sync && npm ci && test/run.sh dicecloud-library-sync:local)
+
+docker build -f docker/mcp/Dockerfile -t dicecloud-mcp:local docker
+(cd docker/mcp && npm ci && npm test && test/run.sh dicecloud:local dicecloud-mcp:local)
 ```
 
 The tests need Node 22 or newer.
@@ -277,6 +326,10 @@ Everything else is upstream's `develop` branch.
 
 - **Docker images** built, tested and published by CI.
 - **Library sync**, the sidecar described above.
+- **MCP server**, the other sidecar described above, and two server methods for clients that
+  cannot run the sheet: `actions.runHeadless` (an action, spell, check, attribute change or
+  rest in one call, rolled on the server) and `libraryNodes.searchHeadless` (library search).
+  See [docker/mcp/README.md](docker/mcp/README.md#server-methods).
 - **Fixes** for faults that stopped character creation from the community libraries:
   - properties inserted from a library, or filled into a slot, did not appear on the sheet
   - slot fillers with a condition were never offered
