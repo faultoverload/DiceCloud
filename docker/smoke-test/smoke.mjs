@@ -344,11 +344,14 @@ const sword = await insertNode({
 await insertNode({ type: 'damage', amount: { calculation: '1d6+2' }, damageType: 'slashing', target: 'target' }, under(sword));
 const pick = await insertNode({ type: 'action', name: 'Smoke pick', actionType: 'action', target: 'self' }, inLibrary);
 const branch = await insertNode({ type: 'branch', branchType: 'choice', name: 'Smoke choose one' }, under(pick));
-const optionA = await insertNode({
-  type: 'adjustment', name: 'Option A', target: 'self', stat: 'smokeChoice', operation: 'set', amount: { calculation: '1' },
-}, under(branch));
+// One option the way the community libraries usually write them, a named folder; one bare
+// adjustment, which has no name of its own
+const optionA = await insertNode({ type: 'folder', name: 'Option A' }, under(branch));
+await insertNode({
+  type: 'adjustment', target: 'self', stat: 'smokeChoice', operation: 'set', amount: { calculation: '1' },
+}, under(optionA));
 const optionB = await insertNode({
-  type: 'adjustment', name: 'Option B', target: 'self', stat: 'smokeChoice', operation: 'set', amount: { calculation: '2' },
+  type: 'adjustment', target: 'self', stat: 'smokeChoice', operation: 'set', amount: { calculation: '2' },
 }, under(branch));
 const spell = await insertNode({ type: 'spell', name: 'Smoke bolt', level: 1, alwaysPrepared: true, target: 'self' }, inLibrary);
 
@@ -377,8 +380,9 @@ check(!!attackLogged, 'the attack is written to the character log, where the she
 const asked = await headless({ kind: 'action', propertyId: copyOf(pick)._id });
 const options = asked.result?.options || [];
 check(asked.result?.status === 'needs-input' && asked.result.kind === 'choose' && asked.result.index === 0
-  && options.map((o) => o.name).join() === 'Option A,Option B' && options[1]._id === copyOf(optionB)?._id,
+  && options.length === 2 && options[0].name === 'Option A' && options[1]._id === copyOf(optionB)?._id,
   'an unanswered choice returns its options instead of guessing', JSON.stringify(asked));
+check(options[1]?.summary === 'smokeChoice set to 2', 'an option without a name says what it does', JSON.stringify(options[1]));
 await sleep(1500);
 check(copyOf(choiceScore)?.value === undefined || copyOf(choiceScore)?.value === 0,
   'an unanswered choice writes nothing', `smokeChoice=${copyOf(choiceScore)?.value}`);

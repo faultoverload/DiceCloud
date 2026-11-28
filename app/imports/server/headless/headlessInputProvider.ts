@@ -18,7 +18,7 @@ export type ChoiceRequest = {
   kind: 'choose';
   /** Which choice prompt this is, counting from 0: the answer goes at this index of `choices` */
   index: number;
-  options: { _id: string, name: string, type?: string }[];
+  options: { _id: string, name: string, type?: string, summary?: string }[];
   min: number;
   /** -1 means no upper limit */
   max: number;
@@ -33,6 +33,28 @@ export class NeedsInput {
   constructor(request: ChoiceRequest) {
     this.request = request;
   }
+}
+
+const SUMMARY_LIMIT = 200;
+
+/**
+ * What an option does, for a reader who cannot see the sheet: its own summary or description, or
+ * for the properties that usually have no name (an adjustment shows as "Attribute damage"), what
+ * they change.
+ */
+function optionSummary(prop: any): string | undefined {
+  const text = [prop.summary, prop.description]
+    .map(field => field?.value ?? field?.text)
+    .find(value => typeof value === 'string' && value.trim());
+  if (text) return text.length > SUMMARY_LIMIT ? `${text.slice(0, SUMMARY_LIMIT)}…` : text;
+  const amount = prop.amount?.value ?? prop.amount?.calculation;
+  if (prop.type === 'adjustment' && prop.stat) {
+    return `${prop.stat} ${prop.operation === 'set' ? 'set to' : 'changed by'} ${amount}`;
+  }
+  if (prop.type === 'damage' && amount !== undefined) {
+    return `${amount} ${prop.damageType || ''}`.trim();
+  }
+  return undefined;
 }
 
 /**
@@ -78,11 +100,15 @@ export default function getHeadlessInputProvider(
         throw new NeedsInput({
           kind: 'choose',
           index,
-          options: choices.map(choice => ({
-            _id: choice._id,
-            name: getPropertyTitle(choice),
-            type: choice.type,
-          })),
+          options: choices.map(choice => {
+            const summary = optionSummary(choice);
+            return {
+              _id: choice._id,
+              name: getPropertyTitle(choice),
+              type: choice.type,
+              ...summary && { summary },
+            };
+          }),
           min,
           max,
         });
