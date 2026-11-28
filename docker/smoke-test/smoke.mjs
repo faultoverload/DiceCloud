@@ -429,6 +429,25 @@ check(offTable.error?.error === 'permission-denied', 'a creature that is not on 
 const atSelf = await headless({ kind: 'action', propertyId: copyOf(sword)._id, targetIds: [creatureId] });
 check(atSelf.result?.status === 'done', 'a creature can target itself', JSON.stringify(atSelf));
 
+// Equipping moves an item into the Equipment folder and unequipping into Carried, as on the sheet
+const shield = await insertNode({ type: 'item', name: 'Smoke shield', quantity: 1 }, inLibrary);
+await sleep(1100);
+await call('creatureProperties.insertPropertyFromLibraryNode', {
+  nodeIds: [shield], parentRef: { id: creatureId, collection: 'creatures' },
+});
+const folderNamed = (name) => props().find((p) => p.root?.id === creatureId && p.type === 'folder' && p.name === name && !p.removed);
+await eventually(() => copyOf(shield), 15000);
+await sleep(1100);
+const equipped = await attempt('creatureProperties.equip', { _id: copyOf(shield)._id, equipped: true });
+const inEquipment = await eventually(() => copyOf(shield)?.equipped === true && copyOf(shield)?.parentId === folderNamed('Equipment')?._id, 15000);
+check(!equipped.error && !!inEquipment, 'equipping an item marks it equipped and moves it into Equipment',
+  `${JSON.stringify(equipped.error || {})} equipped=${copyOf(shield)?.equipped} parent=${props().find((p) => p._id === copyOf(shield)?.parentId)?.name ?? 'top level'}`);
+await sleep(1100);
+const unequipped = await attempt('creatureProperties.equip', { _id: copyOf(shield)._id, equipped: false });
+const inCarried = await eventually(() => copyOf(shield)?.equipped === false && copyOf(shield)?.parentId === folderNamed('Carried')?._id, 15000);
+check(!unequipped.error && !!inCarried, 'unequipping it moves it into Carried',
+  `${JSON.stringify(unequipped.error || {})} parent=${props().find((p) => p._id === copyOf(shield)?.parentId)?.name ?? 'top level'}`);
+
 // Library search: only nodes that opted in to search, with the library they come from
 await sleep(1100);
 const found = await attempt('libraryNodes.searchHeadless', { searchTerm: 'smoke' });

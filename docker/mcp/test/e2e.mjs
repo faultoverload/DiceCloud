@@ -155,7 +155,10 @@ async function run(stateFile) {
     const r = (await call('list_slots', { creatureId: heroId })).find((s) => s.name === 'Race');
     return r?.contains?.includes('E2E elf') && r.spaceLeft === 0;
   });
-  check(!!filled, 'insert_from_library fills the slot');
+  check(!!filled, 'insert_from_library fills the slot', !filled && {
+    slots: await callSafe('list_slots', { creatureId: heroId }),
+    elf: await callSafe('find_properties', { creatureId: heroId, query: 'E2E elf', includeInactive: true }),
+  });
 
   const found = await call('search_library', { query: 'E2E' });
   const nodeNamed = (name) => found.find((n) => n.name === name)?.id;
@@ -175,9 +178,13 @@ async function run(stateFile) {
   'get_character summarises abilities, hit points, stats, slots and toggles', sheet);
   const stats = await call('get_stats', { creatureId: heroId, names: ['strength', 'armor', 'noSuchThing'] });
   check(stats.strength?.value === 16 && stats.armor?.value === 15 && stats.noSuchThing === null, 'get_stats looks up variables', stats);
-  const actions = await call('list_actions', { creatureId: heroId });
-  const sword = actions.find((a) => a.name === 'E2E longsword');
-  const pick = actions.find((a) => a.name === 'E2E pick');
+  // Just inserted: DiceCloud computes the attack bonus shortly after
+  const actions = await eventually(async () => {
+    const list = await call('list_actions', { creatureId: heroId });
+    return list.some((a) => a.name === 'E2E longsword' && a.attackBonus === 5) ? list : undefined;
+  }) || await callSafe('list_actions', { creatureId: heroId });
+  const sword = actions.find?.((a) => a.name === 'E2E longsword');
+  const pick = actions.find?.((a) => a.name === 'E2E pick');
   check(sword?.attackBonus === 5 && !!pick, 'list_actions lists the attack with its bonus', actions);
   const detail = sword ? await call('get_property', { creatureId: heroId, propertyId: sword.id }) : {};
   check(detail.attackRoll?.calculation === '5' && !JSON.stringify(detail).includes('parseNode'),
@@ -221,12 +228,19 @@ async function run(stateFile) {
   // Changing
   const arrows = (await call('find_properties', { creatureId: heroId, type: 'item' })).properties.find((p) => p.name === 'E2E arrows');
   await call('adjust_quantity', { propertyId: arrows.id, operation: 'increment', value: -3 });
-  await call('equip_item', { propertyId: arrows.id, equipped: true });
+  const equipped = await callSafe('equip_item', { propertyId: arrows.id, equipped: true });
   const arrowsAfter = await eventually(async () => {
     const a = (await call('find_properties', { creatureId: heroId, query: 'arrows' })).properties[0];
-    return a?.quantity === 17 && a.equipped ? a : undefined;
+    return a?.quantity === 17 && a.equipped && a.under === 'Equipment' ? a : undefined;
   });
-  check(!!arrowsAfter, 'adjust_quantity and equip_item change the item');
+  check(!equipped.error && !!arrowsAfter, 'adjust_quantity changes the item and equip_item moves it into Equipment',
+    { equipped, arrows: await callSafe('find_properties', { creatureId: heroId, query: 'arrows' }) });
+  const unequipped = await callSafe('equip_item', { propertyId: arrows.id, equipped: false });
+  const carried = await eventually(async () => {
+    const a = (await call('find_properties', { creatureId: heroId, query: 'arrows' })).properties[0];
+    return a && !a.equipped && a.under === 'Carried';
+  });
+  check(!unequipped.error && !!carried, 'equip_item unequips into Carried', unequipped);
 
   const rage = sheet.toggles.find((t) => t.name === 'Rage');
   await call('flip_toggle', { propertyId: rage.id });
