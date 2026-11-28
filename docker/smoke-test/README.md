@@ -40,8 +40,8 @@ As a new user on an empty database, over the same websocket protocol the web cli
 7. Adds an ability, a skill, hit points, a spell slot, an attack, an action with a choice
    branch and a spell, and uses them through `actions.runHeadless`: an attack with advantage,
    the choice unanswered, wrongly answered and answered, the spell until the slot is used up,
-   a skill check against a DC, damage, a long rest, and targets off the tabletop. Then
-   searches the library with `libraryNodes.searchHeadless`.
+   a skill check against a DC, damage, a long rest, and targets off the tabletop. Equips and
+   unequips an item. Then searches the library with `libraryNodes.searchHeadless`.
 
 ## What it checks
 
@@ -70,6 +70,7 @@ As a new user on an empty database, over the same websocket protocol the web cli
 | Damage and long rest | Damage lowers an attribute; a long rest resets the spell slot |
 | Targets | Another creature off the tabletop is refused; the creature itself is allowed |
 | Library search | Finds only nodes that opted in to search, with their library's name |
+| Equip and unequip | Equipping marks the item and moves it into Equipment; unequipping moves it into Carried |
 | Database: nothing rooted outside a creature | No stranded copies in `creatureProperties` |
 
 A failing run prints the last 60 lines of the app log.

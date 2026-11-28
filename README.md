@@ -338,6 +338,9 @@ Everything else is upstream's `develop` branch.
   - a buff remover logged the removal but removed nothing
   - without a MongoDB oplog, a second change to the same property was not recalculated,
     and results took up to ten seconds to show
+- **Fix** found while building the MCP server, which affects the sheet too: equipping or
+  unequipping an item marked it but failed before moving it to the Equipment or Carried
+  folder, and returned a server error.
 
 ## License
 
