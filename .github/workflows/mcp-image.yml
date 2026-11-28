@@ -1,0 +1,101 @@
+name: MCP image
+
+# Builds the MCP sidecar (docker/mcp), runs its unit tests, then its end-to-end test against a
+# DiceCloud image built from the same commit, and pushes the sidecar image to GitHub Container
+# Registry only if both pass. App changes run it too: the sidecar relies on the server's headless
+# methods.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'docker/mcp/**'
+      - 'docker/library-sync/src/ddp.mjs'
+      - 'app/**'
+      - 'Dockerfile'
+      - '.github/workflows/mcp-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: mcp-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/faultoverload/dicecloud-mcp
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        working-directory: docker/mcp
+        run: npm ci
+
+      - name: Unit tests
+        working-directory: docker/mcp
+        run: npm test
+
+      - uses: docker/setup-buildx-action@v3
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker
+          file: docker/mcp/Dockerfile
+          load: true
+          tags: dicecloud-mcp:ci
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=mcp
+          cache-to: type=gha,mode=max,scope=mcp
+
+      # The app image's own workflow writes this cache; reading it keeps this build short
+      - name: Build DiceCloud from this commit for the end-to-end test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: dicecloud:ci
+          cache-from: type=gha
+
+      - name: End-to-end test
+        run: docker/mcp/test/run.sh dicecloud:ci dicecloud-mcp:ci
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          for tag in $TAGS; do
+            docker tag dicecloud-mcp:ci "$tag"
+            docker push "$tag"
+          done
+          {
+            echo "### Pushed"
+            for tag in $TAGS; do echo "- \`$tag\`"; done
+          } >> "$GITHUB_STEP_SUMMARY"

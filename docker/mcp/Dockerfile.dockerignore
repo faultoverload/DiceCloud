@@ -1,0 +1,6 @@
+# Read by BuildKit for docker/mcp/Dockerfile, whose context is docker/. Only what the image needs.
+**
+!mcp/package.json
+!mcp/package-lock.json
+!mcp/src/**
+!library-sync/src/ddp.mjs

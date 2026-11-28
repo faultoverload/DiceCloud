@@ -6,8 +6,8 @@ name: Docker image
 on:
   push:
     branches: ['**']
-    # The library sync sidecar has its own workflow
-    paths-ignore: ['**.md', 'docker/library-sync/**', '.github/workflows/library-sync-image.yml']
+    # The sidecars have their own workflows
+    paths-ignore: ['**.md', 'docker/library-sync/**', '.github/workflows/library-sync-image.yml', 'docker/mcp/**', '.github/workflows/mcp-image.yml']
   workflow_dispatch:
 
 permissions:

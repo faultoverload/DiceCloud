@@ -7,6 +7,14 @@ export class LoginError extends Error {}
 
 export const errorText = (e) => (e ? `${e.error || ''} ${e.reason || e.message || ''}`.trim() : 'unknown error');
 
+const ID_CHARS = '23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstuvwxyz';
+
+/** A random id in the form Meteor's Random.id() makes: 17 characters, no look-alikes */
+export function meteorId() {
+  const bytes = crypto.randomBytes(17);
+  return Array.from(bytes, (b) => ID_CHARS[b % ID_CHARS.length]).join('');
+}
+
 export class DDP {
   constructor(url) {
     this.url = url;
@@ -104,9 +112,13 @@ export class DDP {
     return p;
   }
 
-  /** Resolves { ok, error, id } once the server says `ready`, or refuses with `nosub`. */
+  /**
+   * Resolves { ok, error, id } once the server says `ready`, or refuses with `nosub`. The id has
+   * the form of a Meteor id, as the web client's are: publications that use subscription data
+   * (DiceCloud's slotFillers, classFillers) check it and refuse anything else.
+   */
   async sub(name, params, timeoutMs = 120000) {
-    const id = String(++this.n);
+    const id = meteorId();
     const p = this.wait(`s${id}`, timeoutMs);
     this.send({ msg: 'sub', id, name, params });
     return { ...(await p), id };
