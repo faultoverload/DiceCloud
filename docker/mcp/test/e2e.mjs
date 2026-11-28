@@ -227,7 +227,7 @@ async function run(stateFile) {
 
   // Changing
   const arrows = (await call('find_properties', { creatureId: heroId, type: 'item' })).properties.find((p) => p.name === 'E2E arrows');
-  await call('adjust_quantity', { propertyId: arrows.id, operation: 'increment', value: -3 });
+  await call('adjust_quantity', { propertyId: arrows.id, change: 'remove', amount: 3 });
   const equipped = await callSafe('equip_item', { propertyId: arrows.id, equipped: true });
   const arrowsAfter = await eventually(async () => {
     const a = (await call('find_properties', { creatureId: heroId, query: 'arrows' })).properties[0];
@@ -254,7 +254,11 @@ async function run(stateFile) {
     const a = await call('list_actions', { creatureId: heroId });
     return s.hitPoints[0].max === 20 && a.some((x) => x.name === 'E2E greatsword');
   });
-  check(!!edited, 'update_property renames an action and changes a calculation');
+  check(!!edited, 'update_property renames an action and changes a calculation', !edited && {
+    hitPoints: (await callSafe('get_character', { creatureId: heroId })).hitPoints,
+    hp: await callSafe('get_property', { creatureId: heroId, propertyId: hp.id }),
+    actions: (await callSafe('list_actions', { creatureId: heroId })).map?.((x) => x.name),
+  });
 
   await call('update_character', { creatureId: heroId, field: 'name', value: 'E2E hero renamed' });
   const renamed = await eventually(async () => (await call('list_characters')).some((c) => c.id === heroId && c.name === 'E2E hero renamed'));

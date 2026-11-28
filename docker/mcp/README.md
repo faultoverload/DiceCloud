@@ -133,7 +133,7 @@ things on a sheet: attributes, skills, actions, spells, items, slots) from the r
 | `share_character` | Gives a user read or write access, takes it away, or makes them the owner (the account keeps write access) |
 | `insert_from_library` | Copies library content into a slot, under a property, or onto the sheet |
 | `update_property` | Sets one field of a property, as editing it on the sheet does (`"name"`, `"baseValue.calculation"`, …) |
-| `adjust_quantity` | Changes or sets an item's quantity |
+| `adjust_quantity` | Adds to, removes from or sets an item's quantity |
 | `equip_item` | Equips or unequips an item |
 | `flip_toggle` | Switches a toggle on or off |
 | `remove_property` | Removes a property and what is under it, or restores it |

@@ -80,6 +80,14 @@ test('adjust_attribute: damage is a positive increment, heal a negative one, set
   }
 });
 
+test('adjust_quantity: remove is a positive increment (DiceCloud subtracts it), add a negative one', async () => {
+  const dc = fakeDiceCloud({});
+  for (const [change, operation, value] of [['remove', 'increment', 3], ['add', 'increment', -3], ['set', 'set', 3]]) {
+    await tool('adjust_quantity').run(dc, { propertyId: P, change, amount: 3 });
+    assert.deepEqual(dc.calls.at(-1), ['creatureProperties.adjustQuantity', { _id: P, operation, value }]);
+  }
+});
+
 test('rest and roll_check map to the headless kinds', async () => {
   const dc = fakeDiceCloud({ 'actions.runHeadless': { status: 'done', log: [] } });
   await tool('rest').run(dc, { creatureId: C, type: 'long' });

@@ -384,13 +384,17 @@ export function toolDefinitions() {
       writes: true,
       config: {
         title: 'Change an item quantity',
-        description: 'Adds to, takes from (negative value) or sets the quantity of an item, such as arrows or gold.',
-        inputSchema: { propertyId: id, operation: z.enum(['increment', 'set']), value: z.number() },
+        description: 'Adds to, removes from or sets the quantity of an item, such as arrows or gold. Removing more '
+          + 'than there is leaves zero.',
+        inputSchema: { propertyId: id, change: z.enum(['add', 'remove', 'set']), amount: z.number().min(0) },
         annotations: write,
       },
       async run(dc, args) {
-        await dc.call('creatureProperties.adjustQuantity', { _id: args.propertyId, operation: args.operation, value: args.value });
-        return { done: true };
+        // DiceCloud's increment takes the amount to use up: a positive value lowers the quantity
+        const [operation, value] = args.change === 'set' ? ['set', args.amount]
+          : ['increment', args.change === 'remove' ? args.amount : -args.amount];
+        await dc.call('creatureProperties.adjustQuantity', { _id: args.propertyId, operation, value });
+        return { [args.change === 'set' ? 'set' : args.change === 'add' ? 'added' : 'removed']: args.amount };
       },
     },
     {
