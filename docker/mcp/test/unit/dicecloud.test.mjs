@@ -154,12 +154,14 @@ test('a library subscription whose connection dropped does not hold up the next 
 test('a character stays subscribed between reads, as an open sheet does, and closes when idle', async () => {
   const { dc, made } = client({
     publications: { singleCharacter(ddp, [id]) { ddp.col('creatures').set(id, { _id: id, name: 'A' }); } },
-  }, { keepOpenMs: 100 });
+  }, { keepOpenMs: 1000 });
   await dc.creature('c1');
+  await new Promise((r) => setTimeout(r, 100));
   await dc.creature('c1');
   assert.equal(made[0].subs.length, 1, 'one subscription for both reads');
-  assert.equal(made[0].subs[0].open, true);
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(made[0].subs[0].open, true, 'still open between uses');
+  await new Promise((r) => setTimeout(r, 1300));
   assert.equal(made[0].subs[0].open, false, 'closed after keepOpenMs without use');
   await dc.creature('c1');
   assert.equal(made[0].subs.length, 2, 'opened again on the next read');
@@ -240,6 +242,13 @@ test('the character list leaves out characters that are only open for reading', 
   await dc.creature('publicOne');
   const { creatures } = await dc.characters();
   assert.deepEqual(creatures.map((c) => c._id), ['mine']);
+});
+
+test('library results are copies, not the connection\'s live documents', async () => {
+  const { dc, made } = client({ publications: { slotFillers(ddp) { ddp.col('libraryNodes').set('n', { _id: 'n', name: 'Elf' }); } } });
+  const { nodes } = await dc.fillers('slotFillers', ['s']);
+  nodes[0].name = 'changed';
+  assert.equal(made[0].col('libraryNodes').get('n').name, 'Elf');
 });
 
 test('a refused subscription is an error', async () => {
