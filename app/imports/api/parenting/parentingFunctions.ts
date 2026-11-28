@@ -829,18 +829,15 @@ export function applyNestedSetProperties<T extends TreeDoc>(docs: T[]): Forest<T
 function writeBulkOperations(collection: Mongo.Collection<TreeDoc>, operations) {
   if (Meteor.isServer) {
     if (!operations.length) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      collection.rawCollection().bulkWrite(
-        operations,
-        { ordered: false },
-        function (e) {
-          if (e) {
-            reject(e);
-          } else {
-            resolve(undefined);
-          }
-        }
-      );
+    const rawCollection = collection.rawCollection();
+    return rawCollection.bulkWrite(operations, { ordered: false }).then(() => {
+      // A raw write tells nobody that it happened, and without an oplog Meteor's observers only
+      // see it on their next poll, up to 10 seconds later. The creature cache would compute with
+      // the old tree positions until then. Ask the observers to poll now, as engine/shared/
+      // bulkWrite does.
+      // @ts-expect-error Meteor.refresh is missing from the Meteor types
+      Meteor.refresh({ collection: rawCollection.collectionName });
+      return undefined;
     });
   } else {
     // Don't do latency compensation if there are too many operations, it just causes client
